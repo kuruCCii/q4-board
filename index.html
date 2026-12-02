@@ -130,6 +130,12 @@ td.note{color:var(--tx3);font-size:12px;max-width:260px}
 .metric-cell .v{font-size:19px;font-weight:600;font-variant-numeric:tabular-nums;word-break:break-all}
 .metric-cell .t{font-size:11px;color:var(--tx3);margin-top:2px}
 .textblock{white-space:pre-wrap;font-size:13px;color:var(--tx);line-height:1.8}
+.textblock a{word-break:break-all}
+.wk-h{font-weight:600;color:var(--tx)}
+.ktog td{cursor:pointer;color:var(--blue);font-size:12px;text-align:center;background:#fafbfc;user-select:none}
+.ktog:hover td{background:var(--blue-bg)}
+tr.kmore{display:none}
+tr.kmore.kopen{display:table-row}
 .two-col{display:grid;grid-template-columns:1.35fr 1fr;gap:16px}
 .two-col section{margin-bottom:0}
 .charts{display:grid;grid-template-columns:1fr 1fr;gap:14px}
@@ -335,6 +341,39 @@ function voiceOf(p){
   return kpiOf(p,"整体","声量") || kpiOf(p,null,"声量") || null;
 }
 
+/* ============ 周报文本美化 ============ */
+/* 数字概览按「；」断行、URL 转可点击蓝链（尾部省略号剥离）、小节标题与平台标签加粗 */
+function wkText(raw, splitSemi){
+  if(raw==null||raw==="") return "—";
+  var t=esc(String(raw));
+  if(splitSemi) t=t.replace(/；/g,"；\n");
+  t=t.replace(/\[?(https?:\/\/[^\s\]\)）]+)\]*/g,function(m,u){
+    var href=u.replace(/[…]+$/,"");
+    if(!/^https?:\/\/\S+$/.test(href)) return m;
+    var label=href.length>48?href.slice(0,48)+"…":href;
+    return '<a href="'+href+'" target="_blank" rel="noopener">'+label+'</a>';
+  });
+  var out=[];
+  t.split("\n").forEach(function(line){
+    var s=line.trim();
+    if(!s){ out.push(""); return }
+    // 小节标题：「4.1 项目数据概览」或「1.本周核心策略与动作：」（数字开头且以冒号收尾）
+    var isH = (/^\d/.test(s) && s.indexOf("：", Math.max(0, s.length - 3)) >= 0) || /^4\.\d/.test(s);
+    if(isH){
+      out.push('<span class="wk-h">'+s+'</span>');
+      return;
+    }
+    // 平台/侧别标签：抖音： / 投流侧： / 内容： 等行首标签加粗
+    var mm=/^((抖音|红书|知乎|B站|内容|投流|竞价|热推|直播|本地推)(侧)?：)/.exec(s);
+    if(mm && mm[1].length<=6){
+      out.push('<b>'+mm[1]+'</b>'+s.slice(mm[1].length));
+      return;
+    }
+    out.push(s);
+  });
+  return out.join("\n");
+}
+
 /* ============ 折线图（纯 SVG） ============ */
 function lineChart(host, cfg){
   var w=460,h=150,padL=44,padR=10,padT=10,padB=22;
@@ -463,6 +502,43 @@ function renderHome(){
   v.innerHTML=html;
 }
 
+/* 平台指标明细：每个平台默认只显示「声量」行，其余折叠，点击行展开/收起 */
+function kpiToggle(tr){
+  var g=tr.getAttribute("data-g");
+  var open=tr.getAttribute("data-open")==="1";
+  var rows=document.querySelectorAll('#view tr.kmore[data-g="'+g+'"]');
+  Array.prototype.forEach.call(rows,function(r){
+    if(open){ r.classList.remove("kopen") } else { r.classList.add("kopen") }
+  });
+  tr.setAttribute("data-open",open?"0":"1");
+  tr.cells[0].innerHTML=(open?'展开':'收起')+' '+esc(g)+' 其余 '+rows.length+' 项 '+(open?"▼":"▲");
+}
+function kpiTableHtml(p){
+  var groups=[];
+  p.kpi.forEach(function(k){
+    var g=k.platform||"";
+    if(!groups.length||groups[groups.length-1].g!==g) groups.push({g:g,rows:[]});
+    groups[groups.length-1].rows.push(k);
+  });
+  var html='';
+  groups.forEach(function(G){
+    var hasVoice=G.rows.some(function(k){return k.metric&&k.metric.indexOf("声量")>=0});
+    var hidN=0;
+    G.rows.forEach(function(k){
+      var hide=hasVoice&&!(k.metric&&k.metric.indexOf("声量")>=0);
+      if(hide)hidN++;
+      var cls=[]; if(hide)cls.push("kmore"); if(G.g==="整体")cls.push("plat-row");
+      html+='<tr'+(cls.length?' class="'+cls.join(" ")+'"':'')
+        +' data-g="'+esc(G.g)+'">'
+        +'<td class="cat">'+esc(k.platform)+'</td><td class="metric">'+esc(k.metric)+'</td>'
+        +'<td>'+esc(k.target_raw||"—")+'</td><td>'+esc(k.current_raw||"—")+'</td>'
+        +'<td>'+barHtml(k.progress_pct,"achieve")+'</td><td class="note">'+esc(k.note||"")+'</td></tr>';
+    });
+    if(hidN) html+='<tr class="ktog" data-g="'+esc(G.g)+'" data-open="0" onclick="kpiToggle(this)"><td colspan="6">展开 '+esc(G.g)+' 其余 '+hidN+' 项 ▾</td></tr>';
+  });
+  return html;
+}
+
 /* ============ 详情页 ============ */
 function renderDetail(id){
   var D=window.DATA, v=document.getElementById("view");
@@ -474,6 +550,7 @@ function renderDetail(id){
   var rqOk=!!(rq && rq.target_raw && rq.target_raw!=="/" && rq.target_raw!=="-");
   var cp=chujiePct(p);
   var mCPA3=pickMetric(p,"抖音",["CPA3"]);
+  var mCPM =pickMetric(p,"抖音",["CPM"]);
   var mUV  =pickMetric(p,"红书",["进店成本"]);
   var mROI =pickMetric(p,"红书",["ROI"]);
   var mZH  =pickMetric(p,"知乎",["ROI"]);
@@ -531,9 +608,10 @@ function renderDetail(id){
    +'<section><h2>关键效率指标<span class="hint">直接读项目达成表当前值，不设进度 · '
    +'<a style="cursor:pointer" onclick="location.hash=\'#/p/'+p.id+'/ads\'">查看投流情况 ›</a></span></h2><div class="metric-strip">'
    +'<div class="metric-cell"><div class="k">抖音 CPA3</div><div class="v">'+esc(mCPA3&&mCPA3.current_raw?mCPA3.current_raw:"—")+'</div><div class="t">目标 '+esc(mCPA3&&mCPA3.target_raw?mCPA3.target_raw:"未设")+'</div></div>'
+   +'<div class="metric-cell"><div class="k">抖音 CPM</div><div class="v">'+esc(mCPM&&mCPM.current_raw?mCPM.current_raw:"—")+'</div><div class="t">目标 '+esc(mCPM&&mCPM.target_raw?mCPM.target_raw:"未设")+'</div></div>'
    +'<div class="metric-cell"><div class="k">红书进店成本</div><div class="v">'+esc(mUV&&mUV.current_raw?mUV.current_raw:"—")+'</div><div class="t">目标 '+esc(mUV&&mUV.target_raw?mUV.target_raw:"未设")+'</div></div>'
    +'<div class="metric-cell"><div class="k">红书 ROI</div><div class="v">'+esc(mROI&&mROI.current_raw?mROI.current_raw:"—")+'</div><div class="t">'+esc(mROI?("目标 "+(mROI.target_raw&&mROI.target_raw!=="/"?mROI.target_raw:"未设")):"未投红书")+'</div></div>'
-   +'<div class="metric-cell"><div class="k">知乎 ROI</div><div class="v">'+esc(mZH&&mZH.current_raw?mZH.current_raw:"—")+'</div><div class="t">'+esc(mZH?("目标 "+(mZH.target_raw&&mZH.target_raw!=="/"?mZH.target_raw:"未设")):"本项目未投知乎")+'</div></div>'
+   +(mZH?'<div class="metric-cell"><div class="k">知乎 ROI</div><div class="v">'+esc(mZH.current_raw||"—")+'</div><div class="t">目标 '+esc(mZH.target_raw&&mZH.target_raw!=="/"?mZH.target_raw:"未设")+'</div></div>':'')
    +(p.qc?'<div class="metric-cell"><div class="k">'+esc(p.qc.label)+'</div><div class="v">'+esc(p.qc.actual_raw)+'</div><div class="t">目标 '+esc(p.qc.target_raw)+(p.qc.progress_pct!=null?' · 进度 '+p.qc.progress_pct+'%':'')+'</div></div>':'')
    +'<div class="metric-cell" style="cursor:pointer;transition:border-color .15s" onmouseover="this.style.borderColor=\'var(--blue)\'" onmouseout="this.style.borderColor=\'var(--line2)\'" onclick="location.hash=\'#/p/'+p.id+'/ads\'">'
    +'<div class="k">投流诊断</div><div class="v" style="color:var(--blue)">查看投流情况 ›</div>'
@@ -547,11 +625,9 @@ function renderDetail(id){
   });
   html+='</tbody></table></section>'
 
-   +'<section><h2>平台指标明细（项目达成情况）</h2><table><thead><tr><th>平台</th><th>指标</th><th>目标</th><th>当前达成</th><th>达成进度</th><th>备注</th></tr></thead><tbody>';
-  p.kpi.forEach(function(k){
-    html+='<tr'+(k.platform==="整体"?' class="plat-row"':'')+'><td class="cat">'+esc(k.platform)+'</td><td class="metric">'+esc(k.metric)+'</td><td>'+esc(k.target_raw||"—")+'</td><td>'+esc(k.current_raw||"—")+'</td><td>'+barHtml(k.progress_pct,"achieve")+'</td><td class="note">'+esc(k.note||"")+'</td></tr>';
-  });
-  html+='</tbody></table></section>';
+   +'<section><h2>平台指标明细（项目达成情况）<span class="hint">各平台默认展示声量，点「展开」查看其余指标</span></h2><table><thead><tr><th>平台</th><th>指标</th><th>目标</th><th>当前达成</th><th>达成进度</th><th>备注</th></tr></thead><tbody>'
+   +kpiTableHtml(p)
+   +'</tbody></table></section>';
 
   html+='<section><h2>当日趋势<span class="hint">'+(p.byday?'每日新增 · 10-01 起 · 仅该项目有日更源':'该执行表未提供 byday 日更源')+'</span></h2>';
   if(p.byday){html+=chartsHtml("pch-")}
@@ -559,8 +635,8 @@ function renderDetail(id){
   html+='</section>';
 
   html+='<div class="two-col">'
-   +'<section><h2>周度进展 · '+esc(p.weekly_progress_label||"最新")+'<span class="hint">来自 '+esc(p.weekly_src||"Q4 项目管理总表")+'</span></h2><div class="textblock">'+esc(p.weekly_progress||"本周暂无")+'</div></section>'
-   +'<section><h2>'+esc(p.weekly_focus_label||"本周重点工作")+'</h2><div class="textblock">'+esc(p.weekly_focus||"—")+'</div></section>'
+   +'<section><h2>周度进展 · '+esc(p.weekly_progress_label||"最新")+'<span class="hint">来自 '+esc(p.weekly_src||"Q4 项目管理总表")+'</span></h2><div class="textblock">'+wkText(p.weekly_progress,true)+'</div></section>'
+   +'<section><h2>'+esc(p.weekly_focus_label||"本周重点工作")+'</h2><div class="textblock">'+wkText(p.weekly_focus,false)+'</div></section>'
    +'</div>';
 
   v.innerHTML=html;
