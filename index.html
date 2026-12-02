@@ -132,6 +132,16 @@ td.note{color:var(--tx3);font-size:12px;max-width:260px}
 .textblock{white-space:pre-wrap;font-size:13px;color:var(--tx);line-height:1.8}
 .textblock a{word-break:break-all}
 .wk-h{font-weight:600;color:var(--tx)}
+table.wk-table{margin:4px 0 12px;font-size:12.5px}
+table.wk-table th{padding:6px 10px;font-size:11px;color:var(--tx3);background:#fcfcfe;border-bottom:1px solid var(--line2)}
+table.wk-table td{padding:6px 10px;color:var(--tx)}
+table.wk-table td.metric{font-weight:500}
+table.wk-table td.num{color:var(--tx2);white-space:nowrap}
+table.wk-table td.ach{font-weight:600;white-space:nowrap}
+table.wk-table td.ach.up{color:var(--green)}
+table.wk-table td.ach.warn{color:#d9a514}
+table.wk-table td.ach.down{color:#c25b4e}
+table.wk-table tr.wk-plat td{background:#f7f8fa;color:var(--tx);font-weight:600;padding:5px 10px;border-bottom:1px solid var(--line2)}
 .ktog td{cursor:pointer;color:var(--blue);font-size:12px;text-align:center;background:#fafbfc;user-select:none}
 .ktog:hover td{background:var(--blue-bg)}
 tr.kmore{display:none}
@@ -342,7 +352,43 @@ function voiceOf(p){
 }
 
 /* ============ 周报文本美化 ============ */
-/* 数字概览按「；」断行、URL 转可点击蓝链（尾部省略号剥离）、小节标题与平台标签加粗 */
+/* 数字概览「指标 / 目标 / 实际 / 达成率 / 环比」行自动转表格；URL 转可点击蓝链（尾部省略号剥离）、小节标题与平台标签加粗 */
+function wkIsDataRow(s){
+  var parts=s.split("/");
+  if(parts.length<4) return false;
+  var start=0;
+  if(/^(抖音|红书|知乎|B站|整体)(侧)?$/.test(parts[0].trim()) && parts.length>=5) start=1;
+  var cells=parts.slice(start).map(function(x){return x.trim()});
+  if(cells.length<4) return false;
+  var numRE=/^[¥￥+\-]?[\d,.]+(万|%)?$|^无变化$|^\/$/;
+  var nums=0;
+  for(var k=1;k<cells.length;k++){
+    var c=cells[k];
+    if(!c) continue;
+    if(!numRE.test(c)) return false;
+    if(/^[\d¥￥+\-]/.test(c)) nums++;
+  }
+  return nums>=2 || (nums>=1 && cells.length>=5);
+}
+function wkTableHtml(rows){
+  var PLAT=/^(抖音|红书|知乎|B站|整体)(侧)?$/;
+  var html='<table class="wk-table"><thead><tr><th>指标</th><th>目标</th><th>实际</th><th>达成率</th><th>环比</th></tr></thead><tbody>';
+  rows.forEach(function(r){
+    var parts=r.split("/").map(function(x){return x.trim()});
+    if(PLAT.test(parts[0]) && parts.length>=5){
+      html+='<tr class="wk-plat"><td colspan="5">'+parts[0]+'</td></tr>';
+      parts=parts.slice(1);
+    }
+    while(parts.length<5) parts.push("");
+    var c=parts.slice(0,5);
+    var ach="";
+    var mpv=/^([\d.]+)%$/.exec(c[3]);
+    if(mpv){var v=parseFloat(mpv[1]); ach=v>=100?"up":(v>=80?"":"warn")}
+    html+='<tr><td class="metric">'+c[0]+'</td><td class="num">'+esc(c[1]||"/")+'</td><td class="num">'+esc(c[2]||"/")+'</td>'
+        +'<td class="ach '+ach+'">'+esc(c[3]||"/")+'</td><td class="num">'+esc(c[4]||"/")+'</td></tr>';
+  });
+  return html+'</tbody></table>';
+}
 function wkText(raw, splitSemi){
   if(raw==null||raw==="") return "—";
   var t=esc(String(raw));
@@ -353,9 +399,11 @@ function wkText(raw, splitSemi){
     var label=href.length>48?href.slice(0,48)+"…":href;
     return '<a href="'+href+'" target="_blank" rel="noopener">'+label+'</a>';
   });
-  var out=[];
+  var out=[], buf=[];
   t.split("\n").forEach(function(line){
-    var s=line.trim();
+    var s=line.trim().replace(/；+$/,"");
+    if(s && wkIsDataRow(s)){ buf.push(s); return }
+    if(buf.length){ out.push(wkTableHtml(buf)); buf=[] }
     if(!s){ out.push(""); return }
     // 小节标题：「4.1 项目数据概览」或「1.本周核心策略与动作：」（数字开头且以冒号收尾）
     var isH = (/^\d/.test(s) && s.indexOf("：", Math.max(0, s.length - 3)) >= 0) || /^4\.\d/.test(s);
@@ -371,6 +419,7 @@ function wkText(raw, splitSemi){
     }
     out.push(s);
   });
+  if(buf.length) out.push(wkTableHtml(buf));
   return out.join("\n");
 }
 
