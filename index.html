@@ -67,6 +67,9 @@ header.top .sub{color:var(--tx3);font-size:13px}
 .rt-cell .v{font-size:18px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--blue);margin-top:1px}
 .rt-cell .v.zero{color:var(--tx3)}
 .rt-cell .s{font-size:11px;color:var(--tx3);margin-top:1px}
+.sch-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px}
+.sch-leg{display:inline-flex;align-items:center;gap:14px;font-size:11px;color:var(--tx2);margin-left:auto}
+.sch-leg i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px;vertical-align:-1px}
 
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px;cursor:pointer;transition:border-color .15s}
@@ -253,7 +256,7 @@ table.gt .gfr{color:var(--tx3);white-space:nowrap;width:90px}
 .cfoot a{font-size:12px}
 .clink-off{font-size:12px;color:var(--tx3)}
 @media (max-width:860px){
-  .grid,.stats,.kpi-hero,.two-col,.charts,.metric-strip,.rt-grid,.ccards{grid-template-columns:1fr}
+  .grid,.stats,.kpi-hero,.two-col,.charts,.metric-strip,.rt-grid,.ccards,.sch-grid{grid-template-columns:1fr}
   .entry{flex-direction:column}
 }
 </style>
@@ -462,6 +465,52 @@ var SERIES_DEF=[
   {key:"day_uv",    title:"红书进店 UV（当日）", sub:"小红书进店 UV · 每日新增", color:"#b3261e"},
   {key:"day_gmv",   title:"总 GMV（当日）", sub:"抖音 GMV + 小红星全店 GMV · 每日新增", color:"#2e7d32"}
 ];
+
+/* 多序列折线图：series=[{name,values,color}]，labels 为 x 轴标签 */
+function lineChartMulti(host, cfg){
+  var w=460,h=170,padL=50,padR=10,padT=12,padB=24;
+  var series=(cfg.series||[]).filter(function(s){return s.values&&s.values.length}), dates=cfg.dates||[];
+  if(!series.length){host.innerHTML='<div class="empty">暂无数据</div>';return}
+  var all=[]; series.forEach(function(s){all=all.concat(s.values)});
+  var max=Math.max.apply(null,all), min=0, span=(max-min)||1;
+  var n=series[0].values.length||1;
+  var innerW=w-padL-padR, innerH=h-padT-padB;
+  function X(i){return padL+(n===1?innerW/2:innerW*i/(n-1))}
+  function Y(v){return padT+innerH*(1-(v-min)/span)}
+  var grid="",ylab="";
+  for(var g=0;g<=3;g++){
+    var yy=padT+innerH*g/3, val=max-(span*g/3);
+    grid+='<line x1="'+padL+'" y1="'+yy.toFixed(1)+'" x2="'+(w-padR)+'" y2="'+yy.toFixed(1)+'" stroke="#eef1f6" stroke-width="1"/>';
+    ylab+='<text x="'+(padL-6)+'" y="'+(yy+3.5).toFixed(1)+'" text-anchor="end" font-size="9" fill="#8f959e">'+fmtNum(val)+'</text>';
+  }
+  var xlab="", step=Math.max(1,Math.ceil(dates.length/6));
+  for(var i=0;i<dates.length;i+=step){
+    var anch=(i+step>=dates.length)?"end":"middle";
+    xlab+='<text x="'+X(i).toFixed(1)+'" y="'+(h-7)+'" text-anchor="'+anch+'" font-size="9" fill="#8f959e">'+dates[i]+'</text>';
+  }
+  var body="";
+  series.forEach(function(s){
+    var vals=s.values;
+    var pts=vals.map(function(v,i){return X(i).toFixed(1)+","+Y(v).toFixed(1)}).join(" ");
+    body+='<polyline points="'+pts+'" fill="none" stroke="'+s.color+'" stroke-width="1.8" stroke-linejoin="round"/>';
+    body+=vals.map(function(v,i){
+      return '<circle cx="'+X(i).toFixed(1)+'" cy="'+Y(v).toFixed(1)+'" r="2.4" fill="#fff" stroke="'+s.color+'" stroke-width="1.3"><title>'+dates[i]+' '+s.name+'：'+fmtNum(v)+'</title></circle>';
+    }).join("");
+  });
+  host.innerHTML='<svg viewBox="0 0 '+w+' '+h+'" preserveAspectRatio="none">'
+    +grid+body
+    +'<line x1="'+padL+'" y1="'+(h-padB)+'" x2="'+(w-padR)+'" y2="'+(h-padB)+'" stroke="#e4e8ef" stroke-width="1"/>'
+    +ylab+xlab+'</svg>';
+}
+var SCH_COLORS=["#2f5cad","#b3261e","#2e7d32","#6b4fbb"];
+function schLegend(series){
+  return '<span class="sch-leg">'+series.map(function(s,i){
+    return '<span><i style="background:'+SCH_COLORS[i%SCH_COLORS.length]+'"></i>'+esc(s.name)+'</span>';
+  }).join("")+'</span>';
+}
+function schSeriesOf(list){
+  return list.map(function(s,i){return {name:s.name,values:s.values,color:SCH_COLORS[i%SCH_COLORS.length]}});
+}
 function chartsHtml(prefix){
   var html='<div class="charts">';
   SERIES_DEF.forEach(function(s){
@@ -522,6 +571,16 @@ function renderHome(){
    +'<div class="stat"><div class="k">已出街内容</div><div class="v">'+ca+' <small>/ '+ct+' 条</small></div><div class="s">出街进度 '+(chjPct==null?'—':chjPct+'%')+'</div></div>'
    +'</div>';
 
+  // ---- 搜索趋势（品牌级，四项目合计上方）
+  var st=D.search_trend;
+  if(st&&st.overall&&st.overall.length){
+    html+='<div class="rt"><div class="rt-head">'
+     +'<span class="t">搜索趋势</span>'
+     +'<span class="s">Q4 周度搜索指数 · '+esc(st.labels[0])+' ~ '+esc(st.labels[st.labels.length-1])+' · 来源「26年1117需求」表</span>'
+     +schLegend(st.overall)
+     +'</div><div id="sch_overall"></div></div>';
+  }
+
   // ---- 四项目合计（各项目看板达成值加总）
   html+=rollupHtml(D);
 
@@ -548,7 +607,36 @@ function renderHome(){
   });
   html+='</div>';
 
+  // ---- 各项目 本品 vs 竞品 搜索趋势
+  if(st&&st.projects){
+    html+='<div class="sch-grid">';
+    D.projects.forEach(function(p){
+      var sp=st.projects[p.id];
+      if(!sp) return;
+      html+='<div class="rt"><div class="rt-head">'
+       +'<span class="t">'+esc(p.short||p.name)+' 搜索趋势</span>'
+       +'<span class="s">本品 vs 竞品 · 周度搜索指数</span>'
+       +schLegend(sp)
+       +'</div><div id="sch_'+p.id+'"></div></div>';
+    });
+    html+='</div>';
+  }
+
   v.innerHTML=html;
+
+  // ---- 绘制搜索趋势折线图
+  if(st&&st.labels&&st.labels.length){
+    if(st.overall&&st.overall.length){
+      var h1=document.getElementById("sch_overall");
+      if(h1) lineChartMulti(h1,{dates:st.labels,series:schSeriesOf(st.overall)});
+    }
+    if(st.projects){
+      D.projects.forEach(function(p){
+        var sp=st.projects[p.id], host=document.getElementById("sch_"+p.id);
+        if(host&&sp) lineChartMulti(host,{dates:st.labels,series:schSeriesOf(sp)});
+      });
+    }
+  }
 }
 
 /* 平台指标明细：每个平台默认只显示「声量」行，其余折叠，点击行展开/收起 */
@@ -1373,8 +1461,11 @@ var GUIDE = [
    {t:"直播间底表-投手", u:"https://dcnk1tugyip5.feishu.cn/wiki/UoJPwDmYRizc4jk4uitc55qznIb", rows:[
      {n:"直播间底表（投手）", id:"8UnqwI", u:"Q4 千川消耗（6118 / 6201 / 6302 / 6303）", f:"日期、型号、消耗、素材类型（取 达人）", fr:"每日"},
    ]},
+   {t:"【26年1117需求】搜索指数表", u:"https://my.feishu.cn/wiki/GxVwwsKBjiUqEMkKG9dchUJVnfe", rows:[
+     {n:"26年1117需求", id:"2utmTj", u:"总览「搜索趋势」+ 各项目「本品 vs 竞品」折线图", f:"周期表头（周期NN（a-b））+ 索词行；竞品多词取求和（M2=DJImicmini2+大疆micmini2，M3=DJImicmini2S+大疆micmini2S）", fr:"不定期"},
+   ]},
   ],
-  gaps:["千川目标为用户口径硬编码于取数脚本（6201 57.4万 / 6302 19.4万 / 6303 48.7万），后续如需变更请说明"]},
+  gaps:["千川目标为用户口径硬编码于取数脚本（6201 57.4万 / 6302 19.4万 / 6303 48.7万），后续如需变更请说明","搜索趋势数据截至周期78（11.9-11.15），源表更新后折线自动延长"]},
 ];
 
 function gLocalRead(){ try{ return JSON.parse(localStorage.getItem("q4board_guide_v1")||"[]") }catch(e){ return [] } }
